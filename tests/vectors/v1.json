@@ -1,0 +1,79 @@
+{
+  "password": {
+    "password": "Ünïcode ﬁne pass 漢字",
+    "salt": "U9gt2dM_BdNXTQ_YySIjqw",
+    "iterations": 600000,
+    "auth": "J1n7PJtlR4OwNP47JhUoqY5pzHWKNpVFg-IsvZxQ8Go",
+    "wrap": "bhQ6cDofzFevpuTJ4b8oBAIZhLElO2r2hURVbAJGelk"
+  },
+  "recovery": {
+    "bytes": "PFGEMBgp8AQcNTKZD4292fdAe2w",
+    "auth": "RNb9q_InFWvK6Rv0QwuTnr75DjO4N_LiATwMqOWPYHM",
+    "wrap": "nqCakM1ERERi6rN3VjDn7Nf28JdJw3AjxBiGm5lg2P8",
+    "shown": "7H8R-8C0R-57R0-871N-6ACG-Z3DX-V7VM-0YVC-ZW3R"
+  },
+  "workspaceWrap": {
+    "accountKey": "0yWYGz-W4Ya1tFr_uzXmp-Ox7tmUtxt-PWX_ZlxYc1g",
+    "key": "iti5aenj33atthSUlyCYCtDopaM7Gxn_oYZxTeg2334"
+  },
+  "wrapped": [
+    {
+      "purpose": "account by password",
+      "id": "a_1",
+      "key": "5G52n_whfWoELWfxh66_Ax-w7WBLQ6mUzFE6uBUah4E",
+      "iv": "MBxq6s3oTrnUtV3z",
+      "data": "0yWYGz-W4Ya1tFr_uzXmp-Ox7tmUtxt-PWX_ZlxYc1g",
+      "text": "MBxq6s3oTrnUtV3zBCsHp3aenK_fK5CZGnF1YOLcAkzE9OArDm8n90iif_38wQWjVpx7hslFo4D09xuX"
+    },
+    {
+      "purpose": "account by recovery",
+      "id": "a_1",
+      "key": "vUjSBP6c6RHMzhjmd9dzO_OnIRz559ZrNzFsfvh1rLI",
+      "iv": "IoC89wZuVlnbVPh9",
+      "data": "0yWYGz-W4Ya1tFr_uzXmp-Ox7tmUtxt-PWX_ZlxYc1g",
+      "text": "IoC89wZuVlnbVPh95upF7_b2bDCxq2ICPPl-PlXs7j0Ijb-ntEzJIt_rangaZYPJNplyGtSGN5G9Ex03"
+    },
+    {
+      "purpose": "workspace",
+      "id": "w_1",
+      "key": "M3Zg3VbWijx9iQZt2AnQafzbH2yP2jwpht1qnuwm2hc",
+      "iv": "SvStvucgMoiYaGpA",
+      "data": "MHlK4ued_PXRJGYSw4-0tH7oFZl-NqvwJFtzAvi5z24",
+      "text": "SvStvucgMoiYaGpAH9lrDy-vlEJVVLi_DxtKkutgxUNX0V3Bkx5GiIlsut_n7qsI_MNbxZ5zGldv86qb"
+    },
+    {
+      "purpose": "name",
+      "id": "w_1",
+      "key": "Jj6em2SexD32eL1gmS5snSEpXGAYg1xgH_Qn6e_gvko",
+      "iv": "qq912_CHVGNL8Ynr",
+      "data": "V8O2cmsg8J-YgA",
+      "text": "qq912_CHVGNL8YnrKTlluDqIFDZqpYxQImdoXqw3RDVyVTRCP-o"
+    }
+  ],
+  "bodies": [
+    {
+      "id": "w_1",
+      "key": "MHlK4ued_PXRJGYSw4-0tH7oFZl-NqvwJFtzAvi5z24",
+      "epoch": 1,
+      "revision": 1,
+      "text": "",
+      "bytes": "T0ZMMQEBAAAAAQAAAAAAAAABg3JqA2S0FklUtYNEBZQI23Yol2DF100A2-dZanaZr67k9Lxu79ZUqUAItj70tsue"
+    },
+    {
+      "id": "w_1",
+      "key": "MHlK4ued_PXRJGYSw4-0tH7oFZl-NqvwJFtzAvi5z24",
+      "epoch": 1,
+      "revision": 42,
+      "text": "{\"format\":\"planfile\",\"x\":\"漢字 😀 \u0000\"}",
+      "bytes": "T0ZMMQEBAAAAAQAAAAAAAAAq9CAhWi8PID1U9bs_HuT3bXPsP_hgJt9EPYDR_1w2i64FRcL7iftucl9nLE3P-uQYJzwO2Am6jFa7SpIlbzKl3AA02XR_aI7z91k0eJuKLbBjLADsgy_2OQsX"
+    },
+    {
+      "id": "w_2",
+      "key": "MHlK4ued_PXRJGYSw4-0tH7oFZl-NqvwJFtzAvi5z24",
+      "epoch": 7,
+      "revision": 9007199254740991,
+      "text": "not packed",
+      "bytes": "T0ZMMQEAAAAABwAf________pVruxJLwY2J0Jx6mIlFfHFCQuqwsqXGBs2ZtHjxdar0DIMghpqY"
+    }
+  ]
+}

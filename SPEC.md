@@ -34,7 +34,7 @@ A sign-in with OAuth for AI clients, connectors to other services, an MCP server
 | D8 | Versions are year.month.release, as in Planfile | Owner |
 | D9 | A person's password never reaches the server, not even at sign-up | Proposed |
 | D10 | A connected tool keeps only the key of its own workspace, not of the account (5.4). It costs one password entry per workspace | Owner ("I'd think yes") |
-| D11 | Merging and changing boards on the server is done by Planfile's own code, run by a JavaScript engine inside the Rust program (9.3). Tried on 2026-12-26: same bytes as in Node. No Node in the image, and no second version of the merge rules | Proposed |
+| D11 | Merging and changing boards on the server is done by Planfile's own code, run by a JavaScript engine inside the Rust program (9.3). Same bytes as in Node, held by a test. No Node in the image, and no second version of the merge rules | Proposed |
 | D12 | SQLite for accounts and versions, files or S3 for encrypted bodies | Proposed |
 | D13 | The service is a Docker app by default. It runs on the owner's Docker host behind their reverse proxy, and is deployed and updated through Dockge (7.8). They also have S3 storage of their own | Owner |
 | D14 | The server's source is public too. Everything is MIT | Owner |
@@ -183,7 +183,7 @@ The owner asked for strong warnings (D5). They are part of the product, tested l
 | W3 | Showing a new recovery key | As W1. The page says that the old key no longer works |
 | W4 | Forgotten password without a recovery key | The typed sentence and the 7 days of 5.6 |
 | W5 | Ending the last connection of a workspace, or deleting a workspace | The name of the workspace, typed. The account page says when its last version was saved |
-| W7 | Making a workspace Connected | A button that names the consequence: "The service can read this workspace from now on, and what an AI assistant reads goes to its provider." |
+| W7 | Making a workspace Connected | A button that names the consequence: "The service can read this workspace from now on, also the versions of the last 7 days and what is in backups. What an AI assistant reads goes to its provider." |
 | W6 | Account pages, always visible | One line with the date the recovery key was made, and "Check my recovery key", which tests a typed key without changing anything |
 
 W1 reads:
@@ -332,6 +332,13 @@ services:
       - "${OFFLINE_PORT:-8080}:8000"
     volumes:
       - data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     stop_grace_period: 40s
 volumes:
   data:
@@ -353,7 +360,7 @@ volumes:
 Rules:
 
 - **One container, one process.** SQLite needs no database container. Periodic work (thinning versions, ending old connections, the 7-day wait, backups) runs as the framework's ticks inside the server, so there is no cron and no second service. A tick starts counting anew at every restart, so each job keeps the time of its last run in the database and asks every few minutes whether it is due.
-- **Never two at once.** The server holds a lock file in `/data` and refuses to start while another one has it. The stack must not be scaled.
+- **Never two at once.** The server holds a lock on `/data/offline.lock` and refuses to start while another one has it. The stack must not be scaled.
 - **Everything to keep is in `/data`**: the database and the bodies. `/data` is on a local disk of the Docker host, not on a network share, where SQLite's WAL does not work reliably. The container writes nowhere else. It is a named volume and not a folder beside the compose file: Docker makes a missing folder as root, and the container, which runs as user 1000, could not write to it. A named volume takes its owner from the image. Deleting the stack together with its volumes deletes the data, and the README says so in bold.
 - **Starting**: check the settings and name each one that is missing or wrong; copy the database when there are migrations to run, and keep the last five copies; run the migrations; serve. If a migration fails the server does not start, and the copy is untouched.
 - **Going back**: set `OFFLINE_VERSION` to the earlier version. Migrations only go forward, so the release notes say in their first line when an earlier version cannot read the new database; then the copy made at the start has to be put back as well, and what was saved since is merged in again by the devices.
@@ -447,13 +454,15 @@ It is a connection of kind `agent` (5.4): for one workspace, listed with its las
 
 The server must read, change and merge a board exactly as Planfile does. So it runs Planfile's code: the modules of `engine/vendor/planfile`, copied unchanged at a released version, in the JavaScript engine QuickJS-NG, compiled into the program through the crate `rquickjs`.
 
-**The trial** (2026-12-26, `rquickjs` 0.15, Planfile 2026.12.1): a workspace was opened as two devices, changed on both (dates with a repeat, a move into a "done" list, comment, checklist, archive, new card), merged and written, in Node and in Rust, with 20 cards and with 12,000 (6.4 MB). The texts were the same byte for byte but for one known case: Planfile cuts a checklist text over 500 characters with `Intl.Segmenter`, which the engine lacks. The tools refuse such a text before that. Speed: 4 ms for the small one, 1.7 s for the large one (Node: 0.3 s).
+**Tried and kept as a test.** A workspace is opened as two devices, changed on both (dates with a repeat, a move into a "done" list, comment, checklist, archive, new card), merged and written, in Node and in the server: the same bytes, for 20 and for 3,000 cards (`tests/engine/work.js`, `server/tests/engine.rs`). Measured by hand on 2026-12-26, for that same work: 12,000 cards (6.5 MB) took 2 s and 123 MB; 30,000 cards (16 MB) ran out of 256 MB.
 
 Rules:
 
-- **The engine is given text and gives back text.** It has no network, files, clock or random source. The current time and a random seed are arguments, so that a call can be repeated in a test.
+- **The engine is given text and gives back text.** It has no network, files, clock or random source. The current time and a seed of 128 random bits are arguments, so that a call can be repeated in a test.
+- **What the engine lacks ends the call.** It has no `Intl`, which Planfile uses to cut texts over 500 characters between two characters as a reader sees them. Using it, the clock or `Math.random` throws, and the server discards the result even when Planfile's code catches the error. The tools of 9.4 refuse such texts beforehand, with a sentence that says why.
+- **Whose day it is.** When a repeating card is done, Planfile takes the next date after "today" in the local time zone, and the server's is not the person's. An `agent` connection therefore keeps the time zone of the browser it was made in, shown and changeable on the account page, and the engine's local time follows it.
 - Each call gets a fresh context that is thrown away: nothing of one workspace can reach another.
-- Limits: 256 MB of memory and 10 seconds per call, and a small fixed number of calls at once. It runs on threads for blocking work, never on those that serve requests.
+- Limits: 256 MB of memory and 10 seconds per call, and two calls at once. A workspace of more than 8 MB of data is refused by the tools, with a sentence that says so; syncing it is not affected. The program remembers that it refused memory, so half-done work is never taken for a result. It runs on threads for blocking work, never on those that serve requests.
 - Every release compares the engine with Node over a set of workspaces, byte for byte. A new Planfile version is taken in only when that passes.
 - A workspace of a newer schema than the vendored code is refused with a sentence that says so. One of an older schema can be read but not changed, because the person's Planfile might no longer open it.
 
@@ -590,6 +599,7 @@ Outlines only. Each gets its own specification.
 
 ### 13.1 More ways for assistants
 
+- **Boards that are not on Offline**: files on a computer, or in a person's own S3 storage. The program planned for that at first is not built (D3).
 - **OAuth**, for clients that offer nothing else and so that no token has to be pasted: protected resource metadata, authorization server metadata, PKCE and client ID metadata documents, as the MCP specification asks.
 - **One token for several workspaces**, and a log of what an assistant read and changed.
 - **Connectors** to other services, for Connected workspaces.

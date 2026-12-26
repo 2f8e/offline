@@ -1,0 +1,7 @@
+*
+!engine
+!server
+server/target
+server/.env
+server/storage
+**/node_modules

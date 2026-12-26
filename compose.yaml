@@ -1,0 +1,19 @@
+services:
+  offline:
+    image: ghcr.io/2f8e/offline-server:${OFFLINE_VERSION:-latest}
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${OFFLINE_PORT:-8080}:8000"
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 40s
+volumes:
+  data:
