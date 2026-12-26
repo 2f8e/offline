@@ -15,6 +15,8 @@ pub fn configure() -> ApplicationBuilder {
             ("BCRYPT_ROUNDS", "4"),
             ("BROADCAST_CONNECTION", "discard"),
             ("CACHE_STORE", "memory"),
+            ("DATABASE_URL", "sqlite::memory:"),
+            ("DB_CONNECTION", "sqlite"),
             ("FEATURE_STORE", "memory"),
             ("MAIL_MAILER", "log"),
             ("OTEL_SDK_DISABLED", "true"),
