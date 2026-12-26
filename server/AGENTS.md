@@ -3,7 +3,7 @@
 A Laravel for Rust application. `../SPEC.md` says what it does. It has no front-end build: account pages are plain HTML, CSS and JavaScript.
 
 - `src/start.rs`: what the container does before the framework takes over (`start`, `key`, `health`)
-- `src/services/engine.rs`: runs the JavaScript of `../engine`, which `build.rs` compiles into the program
+- `src/services/engine.rs`: runs the file of a tool, with `engine.js` before it. No code of any tool belongs in this repository
 - `src/services/envelope.rs`: the encryption for Connected workspaces, the same as in `../client/offline-client.js`
 
 Run `cargo test`, `cargo clippy --all-targets -- -D warnings` and `cargo fmt`.

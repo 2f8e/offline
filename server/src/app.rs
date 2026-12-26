@@ -15,7 +15,7 @@ pub fn configure() -> ApplicationBuilder {
         })
         .booted(async |_| {
             db::query!("SELECT 1").statement().await?;
-            engine::run("check", Vec::new()).await?;
+            engine::check().await?;
 
             Ok(())
         })

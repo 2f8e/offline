@@ -34,7 +34,9 @@ A sign-in with OAuth for AI clients, connectors to other services, an MCP server
 | D8 | Versions are year.month.release, as in Planfile | Owner |
 | D9 | A person's password never reaches the server, not even at sign-up | Proposed |
 | D10 | A connected tool keeps only the key of its own workspace, not of the account (5.4). It costs one password entry per workspace | Owner ("I'd think yes") |
-| D11 | Merging and changing boards on the server is done by Planfile's own code, run by a JavaScript engine inside the Rust program (9.3). Same bytes as in Node, held by a test. No Node in the image, and no second version of the merge rules | Proposed |
+| D11 | **No code of any tool is in this repository.** Each tool publishes an agent file of its own; Offline has a list of allowed ones and an engine that runs them (9.3) | Owner |
+| D18 | An assistant is offered only the actions of tools whose workspaces the person ticked for it (9.2) | Owner |
+| D19 | Later, other people can add tools of their own. How is outlined in 9.8, so that nothing built before stands in the way | Owner; the outline is proposed |
 | D12 | SQLite for accounts and versions, files or S3 for encrypted bodies | Proposed |
 | D13 | The service is a Docker app by default. It runs on the owner's Docker host behind their reverse proxy, and is deployed and updated through Dockge (7.8). They also have S3 storage of their own | Owner |
 | D14 | The server's source is public too. Everything is MIT | Owner |
@@ -50,21 +52,19 @@ Proposed decisions hold unless the owner changes them. Section 14 lists what is 
 offline/                     new repository
   SPEC.md
   server/                    Laravel for Rust: API, MCP, account pages, periodic jobs
-  engine/                    the JavaScript that runs inside the server: the tools of 9.4
-  engine/vendor/planfile/    Planfile's modules, unchanged, at a released version
   client/                    offline-client.js: keys, envelope, API calls. No dependencies
   Dockerfile                 builds the server image
   compose.yaml               the stack to paste into Dockge, with .env.example
-  tools/vendor.mjs           copies Planfile's modules at a pinned tag, and checks them
   tests/                     end-to-end tests over the parts
 
 planfile/                    existing repository
   src/platform/offline.js    the new place to save (section 8)
   src/platform/offline-client.js   vendored from client/
+  planfile-agent.js          built from its source, attached to each release (9.4)
 ```
 
 - `offline-client.js` uses only what browsers and Node 22 share: `fetch`, `crypto.subtle`, `CompressionStream`. It touches no `window`, `document` or `localStorage`. The account pages and Planfile use this one file. The server has a second implementation of the envelope in Rust, for Connected workspaces only; the same test vectors hold both together.
-- **Vendoring.** `tools/vendor.mjs --tag v2026.12.1` copies the files and writes `VENDORED.json` with the tag and the SHA-256 of each file. `--check` fails when a copy differs; CI runs it. Vendored files are never edited by hand.
+- **Vendoring.** Planfile keeps a copy of `offline-client.js` with the version and SHA-256 it came from, and its tests fail when the copy differs. It is never edited by hand.
 - Work in `planfile/` follows that repository's rules: no dependencies, the 2 MB build limit, tests by milestone, and an entry in `docs/DECISIONS.md` for each choice.
 - **Laravel for Rust is a beta (0.5.0 in the reader project).** Pin the exact version. Do not write framework code from memory: read the Markdown docs bundled in the crate first. Where they disagree with this file about the framework, they win.
 
@@ -230,7 +230,8 @@ bytes 30-     ciphertext and tag
 | `invitations` | `code_hash`, `expires_at`, `used_at` |
 | `sessions` | `id`, `account_id`, `token_hash`, `expires_at` |
 | `workspaces` | `id` (random, made by the client, never used twice), `account_id`, `tool`, `mode` (`private` or `connected`), `server_key` (Connected only: the workspace key, wrapped with `CONNECT_KEY`), `epoch`, `wrapped_key`, `name_enc`, `rev`, `body_id`, `size`, `saved_at` |
-| `connections` | `id`, `account_id`, `workspace_id`, `token_hash`, `name`, `kind` (`app` or `agent`), `can_write`, `last_used_at` |
+| `connections` | `id`, `account_id`, `token_hash`, `name`, `kind` (`app` or `agent`), `time_zone` (`agent` only), `last_used_at` |
+| `connection_workspaces` | `connection_id`, `workspace_id`, `can_write`. One row for an `app`, one or more for an `agent` |
 | `versions` | `id`, `workspace_id`, `rev`, `body_id`, `size`, `saved_at`, `connection_id` |
 
 SQLite with WAL. Bodies are objects named by a random `body_id` on a disk of the framework's storage module: local files or S3. A body is never changed after it is written.
@@ -435,40 +436,63 @@ A workspace is Private until its owner makes it Connected on the account pages. 
 
 Devices notice nothing: they go on encrypting with the same key.
 
-**Making it Private again** removes the server's copy of the key, ends all `agent` connections, and gives the workspace a new key: the page loads the body, encrypts it with the new key at `epoch` + 1 and saves it with the usual condition; kept versions under the old key are deleted. Other devices are told that the key has changed and connect once more. The page says that what the service could read before, it has been able to read.
+**Making it Private again** removes the server's copy of the key, takes the workspace out of all `agent` connections, and gives the workspace a new key: the page loads the body, encrypts it with the new key at `epoch` + 1 and saves it with the usual condition; kept versions under the old key are deleted. Other devices are told that the key has changed and connect once more. The page says that what the service could read before, it has been able to read.
 
 An AI cannot reach a Private workspace. That is what Private means, and the account page says so where a person would look for it.
 
 ### 9.2 Connecting an assistant
 
-On the account pages: "Connect an assistant", pick one Connected workspace, "read only" (the default) or "read and change". The page shows once:
+On the account pages: "Connect an assistant", give it a name, and tick the Connected workspaces it may use, each "read only" (the default) or "read and change". The page shows once:
 
 - the address `https://offline.2f8e.com/mcp`;
 - a token, to be given as `Authorization: Bearer ofl_…`, with the lines to paste for Claude Code and what to enter in Claude's connector dialog.
 
-It is a connection of kind `agent` (5.4): for one workspace, listed with its last use, ended with one button, over after 180 days without use. No tool can give itself more rights.
+It is a connection of kind `agent` (5.4), listed with its workspaces and its last use, ended with one button, over after 180 days without use.
+
+**What the assistant is offered** follows from the ticks and from nothing else:
+
+- `tools/list` is made for each request from the ticked workspaces: which tools they belong to, and the actions of those tools. Somebody with only Planfile boards is offered only Planfile's actions, however many tools Offline knows.
+- Actions that change something are listed for a tool only if at least one of its ticked workspaces may be changed.
+- Names are `<tool>_<action>`, such as `planfile_move_card`. Offline adds a parameter `workspace` to every action. One action of its own, `offline_workspaces`, gives the ids, names and tools of the ticked workspaces, and whether each may be changed.
+- It is a rule and not only a list: every call is checked against the ticks, and a workspace goes only to the file of its own tool.
+- New workspaces are never ticked by themselves. Taking a tick away works at the next call. A new tick shows when the client asks for the list again, for many clients in a new conversation.
+- A tool has at most 25 actions. The page counts the actions while workspaces are ticked, and above 60 suggests a second connection.
 
 [Claude's documentation](https://claude.com/docs/connectors/custom/add-unlisted) says its connector dialog takes a fixed `Authorization` header. So release 1 needs no OAuth. That such a connector also works in the mobile apps is not confirmed there; the owner's tablet is the test (milestone 4). If it does not, or for clients that offer only OAuth, that comes next (13.1).
 
-### 9.3 Planfile's code inside the server
+### 9.3 A tool's agent file
 
-The server must read, change and merge a board exactly as Planfile does. So it runs Planfile's code: the modules of `engine/vendor/planfile`, copied unchanged at a released version, in the JavaScript engine QuickJS-NG, compiled into the program through the crate `rquickjs`.
+What an assistant can do with a tool, and how it is done, is the tool's business. The tool publishes it as **one JavaScript file**, a module without imports, of at most 1 MB. A tool that only syncs has none and needs nothing here.
 
-**Tried and kept as a test.** A workspace is opened as two devices, changed on both (dates with a repeat, a move into a "done" list, comment, checklist, archive, new card), merged and written, in Node and in the server: the same bytes, for 20 and for 3,000 cards (`tests/engine/work.js`, `server/tests/engine.rs`). Measured by hand on 2026-12-26, for that same work: 12,000 cards (6.5 MB) took 2 s and 123 MB; 30,000 cards (16 MB) ran out of 256 MB.
+It exports two functions. All arguments and results are text:
 
-Rules:
+| Function | Gives |
+| --- | --- |
+| `describe()` | JSON: `contract` (1), `tool`, `version`, `instructions`, and `actions`, each with `name`, `description`, `inputSchema`, `changes` (true or false) and the MCP hints |
+| `act(data, action, args, context)` | JSON: `answer`, and `data` with the new text if something changed; or `error`, a sentence the assistant can act on. `context` is JSON with `timeZone` |
 
-- **The engine is given text and gives back text.** It has no network, files, clock or random source. The current time and a seed of 128 random bits are arguments, so that a call can be repeated in a test.
-- **What the engine lacks ends the call.** It has no `Intl`, which Planfile uses to cut texts over 500 characters between two characters as a reader sees them. Using it, the clock or `Math.random` throws, and the server discards the result even when Planfile's code catches the error. The tools of 9.4 refuse such texts beforehand, with a sentence that says why.
-- **Whose day it is.** When a repeating card is done, Planfile takes the next date after "today" in the local time zone, and the server's is not the person's. An `agent` connection therefore keeps the time zone of the browser it was made in, shown and changeable on the account page, and the engine's local time follows it.
-- Each call gets a fresh context that is thrown away: nothing of one workspace can reach another.
-- Limits: 256 MB of memory and 10 seconds per call, and two calls at once. A workspace of more than 8 MB of data is refused by the tools, with a sentence that says so; syncing it is not affected. The program remembers that it refused memory, so half-done work is never taken for a result. It runs on threads for blocking work, never on those that serve requests.
-- Every release compares the engine with Node over a set of workspaces, byte for byte. A new Planfile version is taken in only when that passes.
-- A workspace of a newer schema than the vendored code is refused with a sentence that says so. One of an older schema can be read but not changed, because the person's Planfile might no longer open it.
+There is no function for merging: when somebody else saved in between, the action is done again on the newer data (9.5). Syncing and merging stay between the devices.
 
-### 9.4 Tools
+**The list of allowed files** is `server/resources/tools.json`: for each tool its id, the version, the address of the file and its SHA-256. The server downloads a file when a person first connects a workspace of that tool, checks it against the hash and keeps it in `/data/tools`. It is fetched from there afterwards, so a tool whose site is gone goes on working. If it cannot be had, the actions of that tool are missing and `offline_workspaces` says why; syncing is not affected. A new version is a changed entry, never automatic, because the file reads Connected workspaces.
 
-| Tool | Does | Hints |
+**The engine** is QuickJS-NG, compiled into the program through the crate `rquickjs` (`server/src/services/engine.rs`). Built and tested in milestone 1:
+
+- It has no network, files or other modules. The time and a seed of 128 random bits belong to the call: `Date` and `Math.random` use them, so the same call gives the same result.
+- Each call gets a fresh engine that is thrown away. Nothing of one workspace reaches another.
+- 256 MB of memory, 10 seconds, two calls at once, on threads for blocking work. The program remembers that it refused memory or stopped a call, and discards the result even if the tool caught the error.
+- It has no `Intl`. Using it ends the call in the same way, with a sentence that names it.
+
+Still to build in milestone 4: `Date` in the person's time zone. "Today" is the person's day, not the server's, and a repeating Planfile card depends on it. The connection keeps the zone of the browser it was made in, and the page can change it.
+
+A workspace of more than 8 MB of data is refused, with a sentence that says so; syncing it is not affected. Measured on 2026-12-26 with Planfile's code in this engine, for a run of changes and a merge: 12,000 cards (6.5 MB) took 2 s and 123 MB; 30,000 cards (16 MB) ran out of 256 MB. The results were the same bytes as in Node, except where `Intl` was used.
+
+**For whoever writes a tool:** `offline tool:check <file> <example data>`, a command in the image, runs the file in this engine: `describe()` keeps to the contract, reading actions change nothing, the same call gives the same result, the limits hold, and nothing missing is used. A tool runs it before each release.
+
+### 9.4 What Planfile offers
+
+Specified here until Planfile's repository has it. `planfile-agent.js` is built there from the same modules the board uses, tested there, and attached to each release.
+
+| Action | Does | Hints |
 | --- | --- | --- |
 | `list_boards` | The boards of the workspace, their lists, labels and members | read only |
 | `get_board` | The cards of a board in order, paged | read only |
@@ -482,21 +506,22 @@ Rules:
 | `archive_card`, `unarchive_card` | | not destructive, idempotent |
 
 - They go through the functions Planfile's own board uses, so a repeating card gets its next one and a "done" list completes what is moved into it.
-- **Nothing deletes.** No tool removes a record, and `maintain()`, which purges old ones, is never called.
-- With a read-only token the changing tools are not listed, and calling one is refused.
-- Arguments are checked against the tool's schema. Results are `structuredContent`, with the same JSON as text.
+- **Nothing deletes.** No action removes a record, and `maintain()`, which purges old ones, is never called.
+- A workspace of a newer schema than the file knows is refused with a sentence that says so. One of an older schema can be read but not changed, because the person's Planfile might no longer open it.
+- Planfile cuts texts over 500 characters with `Intl.Segmenter`. The actions refuse longer ones beforehand.
+- Offline checks arguments against the action's schema. Results are `structuredContent`, with the same JSON as text.
 - What is on a board is written by people and other programs. The instructions of the server mark it as data. This does not stop an AI from following text on a card, which is why reading only is the default and nothing deletes.
 
 ### 9.5 Saving
 
 1. Load the current body and its revision; unwrap the key; decrypt.
-2. Run the tool in the engine. It opens the text as Planfile does, observes every stamp, changes it as asked, and returns the answer and the new data text.
+2. Run `act` in the engine. It changes the data as the tool itself would, and returns the answer and the new text. An action that is described as only reading, or a workspace that may only be read, never leads to a save.
 3. Encrypt it with revision + 1 and save it by the one step of 7.4.
 4. If somebody else saved in between, start again from 1, at most five times, then say that nothing was changed.
 
-A save by the AI is an ordinary new revision. An open Planfile page sees it at its next look and merges it with work that is not saved yet, as it does for another device. The version before the change is always kept for 7 days, whatever 7.6 would thin out, so that a person can go back.
+A save by the AI is an ordinary new revision. An open page of the tool sees it at its next look and merges it with work that is not saved yet, as it does for another device. The version before the change is always kept for 7 days, whatever 7.6 would thin out, so that a person can go back.
 
-### 9.6 "Made by the AI"
+### 9.6 "Made by the AI" in Planfile
 
 The mark has to survive merging and need no new field, so it goes where Planfile already records who wrote a value: the client id in the stamp.
 
@@ -529,16 +554,41 @@ One address, `POST /mcp`, for revision 2026-07-28 and for clients of 2025-11-25.
 
 Sources, to be read again before the code is written: [HTTP transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http.md), [versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning.md), [tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools.md), [schema](https://modelcontextprotocol.io/specification/2026-07-28/schema.md), and for older clients [transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports.md) and [lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle.md).
 
+### 9.8 Tools by other people
+
+Not in release 1. It is outlined here because the parts above have to fit it.
+
+**Syncing needs no trust in the tool's maker.** Any tool can use `offline-client.js` and the API, the person signs in and picks a workspace, and the server stores what it cannot read. None of the maker's code runs on the server. What the person trusts is the tool itself, as with any program they open. To make this possible, a tool id is `<maker>/<tool>`, where the maker is a name registered with Offline; ids without a slash are kept for the service's own list.
+
+**The agent file is code by strangers.** There are three steps, each more open than the last:
+
+1. **The service's list** (release 1): entries made by the operator.
+2. **For oneself:** a maker adds a file to their own account. It works with their own workspaces only. This is how a tool is tried out.
+3. **The directory:** a maker submits a version. `tool:check` runs, a person looks at it, and then everybody can use it. The page names the maker, and shows the actions before a person connects anything.
+
+**Rules for files Offline does not control**
+
+- **The server keeps its own copy**, named by its hash. A maker who changes or deletes theirs, or disappears, changes nothing.
+- **A version never changes.** Updates are new versions, sent in by the maker with a key that only they have. One with the same actions and permissions goes through the check and becomes active after a review. One that adds actions or begins to change data is off until each person agrees.
+- **The operator can stop a version at once**, for everybody. Syncing goes on.
+- **It does not run beside the server's secrets.** The engine is written in C, and a mistake in it could let a file out into the process that holds `CONNECT_KEY`. For the service's own list that is accepted. Steps 2 and 3 MUST NOT open before files run behind a second wall: the engine as WebAssembly inside the program, or a process of its own without keys, network or `/data`. To try first: WebAssembly, which keeps one container and one process.
+- **It sees one workspace at a time, of its own tool**, and has no network, so it can send data nowhere by itself.
+- **It can still speak to the assistant.** Descriptions and answers are text the assistant reads, and a bad file could use them to ask for what is in the workspaces of other tools. This cannot be ruled out by the engine. So: tools that were not looked at by the operator get a connection of their own, with no other tool in it; descriptions have a length limit and are part of the review; a changed description counts as a changed action.
+- **It can damage its own workspace.** The version before each change is kept for 7 days (9.5).
+- **Fair use:** time and memory are counted per tool and per account, and one tool never takes both places in the engine.
+
+To decide before step 3: who reviews, how makers prove who they are, and what the terms say about tools of others.
+
 ## 10. Milestones
 
 Each one ends with its checks passing, and leaves something that works.
 
 | # | What | Done when |
 | --- | --- | --- |
-| 1 | **The base.** The Laravel for Rust app in its container with the compose file; `offline-client.js` with keys, envelope and recovery key; the engine inside the app | One `up` gives a server that answers `/up`. Fixed test vectors give the same bytes in Node, Rust, Chromium, Firefox and WebKit, and a changed byte anywhere in an envelope makes it fail. Engine and Node agree byte for byte |
+| 1 | **The base.** The Laravel for Rust app in its container with the compose file; `offline-client.js` with keys, envelope and recovery key; the engine for agent files | One `up` gives a server that answers `/up`. Fixed test vectors give the same bytes in Node, Rust, Chromium, Firefox and WebKit, and a changed byte anywhere in an envelope makes it fail. A made-up tool runs in the engine and cannot get past its limits |
 | 2 | **Sync.** Accounts, invitations, sessions, connections, bodies, versions, quota, plain account pages | The checks of 11.2 pass against the container |
 | 3 | **Planfile client.** First a trial of 8.2, then the rest. In Planfile also `0ai` and the "AI" mark (9.6) | The checks of 11.3 pass, and Planfile's own tests still do |
-| 4 | **Connected workspaces and MCP** | The checks of 11.1 pass. From Claude Code and from the owner's tablet a card is changed, and an open Planfile page shows it, marked "AI" |
+| 4 | **Connected workspaces and MCP.** The list, `tool:check`, and in Planfile's repository `planfile-agent.js` | The checks of 11.1 pass. From Claude Code and from the owner's tablet a card is changed, and an open Planfile page shows it, marked "AI" |
 | 5 | **Account pages and warnings, finished** | Every row of 5.6 and of section 6 is walked through by a browser test |
 | 6 | **Launch.** Deployment, backups, privacy text | A restore was rehearsed from the second backup alone, on another machine, and the list of section 12 is done |
 
@@ -549,7 +599,9 @@ Each one ends with its checks passing, and leaves something that works.
 - The same script of calls passes the new way and the old way.
 - An assistant and a page change different fields of one card at the same moment, 200 times: no change is lost.
 - A page has unsaved work while the AI saves: both are there afterwards.
-- A read-only token changes nothing, whatever is called. A token for one workspace reaches no other, and no `agent` token works at `/api`.
+- A read-only token changes nothing, whatever is called. A token reaches the ticked workspaces and no other, and no `agent` token works at `/api`.
+- With two tools known and only one ticked, nothing of the other appears in any answer, and calling its actions by name is refused. A tick taken away works at the next call.
+- An agent file with another hash than the list says is not run. With the download address dead, a file that was fetched before still works, and syncing works in any case.
 - A Private workspace cannot be reached by any token at `/mcp`, and the database holds no key for it.
 - After "Make private again" the key the server had opens neither the new body nor any kept version.
 - The database and the bodies together, without `CONNECT_KEY`, do not open a Connected workspace.
@@ -587,7 +639,7 @@ Each one ends with its checks passing, and leaves something that works.
 ## 12. What only the owner can do
 
 - Point `offline.2f8e.com` at the Docker host, add it to the reverse proxy with the rules of 7.5, make the stack in Dockge with its `.env`, and give a bucket and key for backups. Keep `APP_KEY`, `CONNECT_KEY` and `BACKUP_KEY` somewhere outside the server too.
-- After the first release, make the image `offline-server` public on GitHub, so that Dockge can pull it without a login.
+- Allow public packages in the organisation's settings and make the image `offline-server` public on GitHub, so that Dockge can pull it without a login.
 - Get a bucket at an S3 provider elsewhere for the second backup. The bodies in it are encrypted, and so is the database copy.
 - Set the DNS of `offline.2f8e.com` (the domain's name servers are Porkbun's).
 - Set up a mail provider with SPF, DKIM and DMARC for the domain.
@@ -601,7 +653,8 @@ Outlines only. Each gets its own specification.
 
 - **Boards that are not on Offline**: files on a computer, or in a person's own S3 storage. The program planned for that at first is not built (D3).
 - **OAuth**, for clients that offer nothing else and so that no token has to be pasted: protected resource metadata, authorization server metadata, PKCE and client ID metadata documents, as the MCP specification asks.
-- **One token for several workspaces**, and a log of what an assistant read and changed.
+- A log of what an assistant read and changed.
+- **Tools by other people** (9.8).
 - **Connectors** to other services, for Connected workspaces.
 
 ### 13.2 Hosted tools
@@ -630,7 +683,7 @@ The engine has one handle, one base and one state today. To specify: a second ta
 
 ## 14. Still open
 
-The owner answered the first round of questions on 2026-12-26 (D10, D13 to D17). What is left stops nothing before milestone 6:
+The owner answered the first round of questions on 2026-12-26 (D10, D13 to D17), and D11, D18 and D19 later that day. What is left stops nothing before milestone 6:
 
 - Which provider gets the second backup. The owner's S3 storage is in the same place as the Docker host (answered 2026-12-26), so one is needed.
 - When sign-up opens to everybody. Proposed: after a month without losing anything.

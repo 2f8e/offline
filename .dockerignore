@@ -1,5 +1,4 @@
 *
-!engine
 !server
 server/target
 server/.env

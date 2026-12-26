@@ -4,7 +4,6 @@ WORKDIR /src/server
 # The dependencies in a layer of their own, so that a change to the server does not compile them again.
 COPY server/Cargo.toml server/Cargo.lock ./
 RUN mkdir src && echo 'fn main() {}' | tee src/main.rs build.rs && touch src/lib.rs && cargo build --release --locked && rm -rf src build.rs
-COPY engine /src/engine
 COPY server ./
 RUN touch build.rs src/lib.rs src/main.rs && cargo build --release --locked && cp target/release/offline /offline
 

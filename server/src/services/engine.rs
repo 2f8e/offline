@@ -1,7 +1,7 @@
-//! Planfile's own code, run inside the server (SPEC 9.3). Text goes in and text comes out.
+//! Runs a tool's own file inside the server (SPEC 9.3). Text goes in and text comes out.
 //!
-//! Each call has an engine of its own that is thrown away afterwards. It reaches no network, file, clock or source of
-//! chance, and it is stopped when it takes too long or too much memory.
+//! Each call has an engine of its own that is thrown away afterwards. It reaches no network, file or clock, and it is
+//! stopped when it takes too long or too much memory.
 
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,9 +15,7 @@ use rquickjs::loader::{BuiltinLoader, BuiltinResolver};
 use rquickjs::{CatchResultExt, Context, Ctx, Exception, Function, Module, Object, Runtime};
 use tokio::sync::Semaphore;
 
-type Modules = &'static [(&'static str, &'static str)];
-
-const MODULES: Modules = include!(concat!(env!("OUT_DIR"), "/engine_modules.rs"));
+const HOST: &str = include_str!("engine.js");
 const STACK: usize = 1024 * 1024;
 const AT_ONCE: usize = 2;
 
@@ -35,6 +33,18 @@ pub enum EngineError {
     Script(String),
 }
 
+/// One call of a function that a tool's file exports.
+#[derive(Debug, Clone)]
+pub struct Call {
+    pub source: Arc<str>,
+    pub function: String,
+    pub arguments: Vec<String>,
+    /// What the tool takes for the current time, in milliseconds since 1970.
+    pub time: i64,
+    /// Where the tool's random numbers come from.
+    pub seed: [u8; 16],
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub time: Duration,
@@ -50,33 +60,40 @@ impl Default for Limits {
     }
 }
 
-/// Call a function of `engine/main.js`, away from the threads that serve requests and at most two at a time.
-pub async fn run(function: &'static str, arguments: Vec<String>) -> laravel::Result<String> {
+/// Make a call away from the threads that serve requests, and at most two at a time.
+pub async fn run(call: Call) -> laravel::Result<String> {
     let slot = Arc::clone(&SLOTS).acquire_owned().await?;
 
     let answer = task::spawn_blocking(move || {
         // The slot moves in here: the call goes on when the request that wanted it is gone...
         let _slot = slot;
-        call("main.js", function, &arguments, Limits::default(), &[])
+        run_now(&call, Limits::default())
     })
     .await??;
 
     Ok(answer)
 }
 
-/// Call `function` of `module` and wait for it. `extra` are modules beside those of `engine/`, for tests.
-pub fn call(
-    module: &str,
-    function: &str,
-    arguments: &[String],
-    limits: Limits,
-    extra: &[(&str, &str)],
-) -> Result<String, EngineError> {
+/// Fails when this server cannot run tools at all.
+pub async fn check() -> laravel::Result<()> {
+    run(Call {
+        source: "export const ping = (text) => text".into(),
+        function: "ping".into(),
+        arguments: vec!["ping".into()],
+        time: 0,
+        seed: [0; 16],
+    })
+    .await
+    .map(drop)
+}
+
+/// Make a call and wait for it.
+pub fn run_now(call: &Call, limits: Limits) -> Result<String, EngineError> {
     let refused = Arc::new(AtomicBool::new(false));
     let late = Arc::new(AtomicBool::new(false));
     let missing = Arc::new(OnceLock::new());
 
-    let answer = evaluate(module, function, arguments, limits, extra, &refused, &late, &missing);
+    let answer = evaluate(call, limits, &refused, &late, &missing);
 
     // Checked before the answer: the code may have caught the error and gone on with half of its work...
     if let Some(name) = missing.get() {
@@ -94,13 +111,9 @@ pub fn call(
     answer.map_err(EngineError::Script)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn evaluate(
-    module: &str,
-    function: &str,
-    arguments: &[String],
+    call: &Call,
     limits: Limits,
-    extra: &[(&str, &str)],
     refused: &Arc<AtomicBool>,
     late: &Arc<AtomicBool>,
     missing: &Arc<OnceLock<String>>,
@@ -127,15 +140,16 @@ fn evaluate(
 
     let (mut resolver, mut loader) = (BuiltinResolver::default(), BuiltinLoader::default());
 
-    for (name, source) in MODULES.iter().chain(extra) {
-        resolver.add_module(*name);
-        loader.add_module(*name, *source);
+    for (name, source) in [("host.js", HOST), ("tool.js", &*call.source)] {
+        resolver.add_module(name);
+        loader.add_module(name, source);
     }
 
     runtime.set_loader(resolver, loader);
 
     let context = Context::full(&runtime).map_err(|error| error.to_string())?;
     let missing = Arc::clone(missing);
+    let seed: String = call.seed.iter().map(|byte| format!("{byte:02x}")).collect();
 
     context.with(|ctx| {
         let globals = ctx.globals();
@@ -147,17 +161,20 @@ fn evaluate(
         });
         let start = || -> rquickjs::Result<String> {
             globals.set("missing", report?)?;
+            Module::evaluate(ctx.clone(), "host", "import 'host.js'")?.finish::<()>()?;
+            let begin: Function = globals.get("begin")?;
+            begin.call::<_, ()>((call.time as f64, seed))?;
             Module::evaluate(
                 ctx.clone(),
                 "start",
-                format!("import './host.js'\nimport * as called from './{module}'\nglobalThis.called = called"),
+                "import * as tool from 'tool.js'\nglobalThis.tool = tool",
             )?
             .finish::<()>()?;
 
-            let called: Object = globals.get("called")?;
-            let function: Function = called.get(function)?;
-            let mut given = Args::new(ctx.clone(), arguments.len());
-            given.push_args(arguments.iter().map(String::as_str))?;
+            let tool: Object = globals.get("tool")?;
+            let function: Function = tool.get(call.function.as_str())?;
+            let mut given = Args::new(ctx.clone(), call.arguments.len());
+            given.push_args(call.arguments.iter().map(String::as_str))?;
 
             function.call_arg(given)
         };

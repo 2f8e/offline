@@ -19,7 +19,6 @@ You need Docker. So far the server only starts and says that it is up: accounts,
 ```
 cd server && cargo test                    # the server
 node --test tests/client/*.test.mjs        # encryption, in Node
-node tests/engine/expected.mjs             # what Planfile's code gives in Node
 node tests/client/browsers.mjs             # encryption, in browsers; needs playwright-core
 tests/container.sh                         # the image and the compose file
 ```
