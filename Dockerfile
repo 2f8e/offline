@@ -9,6 +9,7 @@ COPY server ./
 RUN touch build.rs src/lib.rs src/main.rs && cargo build --release --locked && cp target/release/offline /offline
 
 FROM debian:trixie-slim
+LABEL org.opencontainers.image.source=https://github.com/2f8e/offline org.opencontainers.image.licenses=MIT
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --no-create-home --home-dir /app offline \
     && install -d -o offline -g offline /data

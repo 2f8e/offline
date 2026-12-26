@@ -1,0 +1,38 @@
+# A tag such as v2026.12.1 publishes the image as 2026.12.1 and as latest, for amd64 and arm64. Each is tested first.
+name: Release
+on:
+  push:
+    tags: ['v20*']
+permissions:
+  contents: read
+  packages: write
+env:
+  IMAGE: ghcr.io/2f8e/offline-server
+jobs:
+  image:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t offline-server:built .
+      - run: IMAGE=offline-server:built tests/container.sh
+      - run: docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+        env:
+          TOKEN: ${{ github.token }}
+      - run: |
+          docker tag offline-server:built "$IMAGE:${GITHUB_REF_NAME#v}-${{ matrix.arch }}"
+          docker push "$IMAGE:${GITHUB_REF_NAME#v}-${{ matrix.arch }}"
+  publish:
+    needs: image
+    runs-on: ubuntu-24.04
+    steps:
+      - run: docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+        env:
+          TOKEN: ${{ github.token }}
+      - run: |
+          version=${GITHUB_REF_NAME#v}
+          docker buildx imagetools create -t "$IMAGE:$version" -t "$IMAGE:latest" "$IMAGE:$version-amd64" "$IMAGE:$version-arm64"

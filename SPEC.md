@@ -1,6 +1,6 @@
 # Offline: specification
 
-Written 2026-12-26 from `offline-tools-platform-idea.md` and the owner's answers of that day. Nothing is built yet.
+Written 2026-12-26 from `offline-tools-platform-idea.md` and the owner's answers of that day. Section 10 says in which order it is built; milestone 1 is done.
 
 Release 1 is specified in full: sync with Planfile as the first client, accounts with recovery keys, and an MCP server inside the same app, with which an AI assistant works on the boards a person connects. What comes after it is outlined in section 13.
 
@@ -365,7 +365,7 @@ Rules:
 - **Starting**: check the settings and name each one that is missing or wrong; copy the database when there are migrations to run, and keep the last five copies; run the migrations; serve. If a migration fails the server does not start, and the copy is untouched.
 - **Going back**: set `OFFLINE_VERSION` to the earlier version. Migrations only go forward, so the release notes say in their first line when an earlier version cannot read the new database; then the copy made at the start has to be put back as well, and what was saved since is merged in again by the devices.
 - **The image**: built in stages, a slim final image with the binary, `public/` and `resources/views/`; it runs without root; no secret is in any layer. It has a `HEALTHCHECK` that calls `/up` through a subcommand of the binary, so no `curl` is needed. `/up` does not look at the database by itself, so a failing database is found at the start.
-- **Publishing**: a release, made as in Planfile, builds the image on GitHub and pushes it as `<year.month.release>` and `latest`, for amd64 and arm64. Nothing is compiled on the Docker host. A push that is no release publishes nothing.
+- **Publishing**: a release, which is a tag such as `v2026.12.1`, builds the image on GitHub and pushes it as `<year.month.release>` and `latest`, for amd64 and arm64. Nothing is compiled on the Docker host. A push that is no release publishes nothing.
 - An update interrupts the service for some seconds. Clients see `E_SERVER_DOWN`, keep the work and try again (8.2). Requests that are running get 30 seconds to finish (`SERVER_SHUTDOWN_TIMEOUT=30`, below the grace period above).
 - Logs go to the container's output, where Dockge shows them, by the rules of 7.7.
 

@@ -6,7 +6,7 @@ Being built. One Docker app, written with Laravel for Rust: it syncs encrypted w
 
 ## Running it
 
-You need Docker. Nothing is published yet; until then, build the image from this repository.
+You need Docker. So far the server only starts and says that it is up: accounts, sync and AI access are still being built.
 
 1. Copy `compose.yaml` and `.env.example` into a folder (or a stack in Dockge) and rename the second to `.env`.
 2. Set `APP_URL`, and `APP_KEY` to what `docker compose run --rm offline key` prints.
