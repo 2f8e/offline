@@ -1,0 +1,6 @@
+node_modules/
+*.tmp
+*.tgz
+.env
+packages/mcp/lib/
+server/target/
